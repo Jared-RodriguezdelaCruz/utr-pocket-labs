@@ -6,7 +6,6 @@ import PrimaryButton from '../components/PrimaryButton';
 import { assignComputer } from '../services/labService';
 import { SESSION_HOURS } from '../utils/constants';
 import { getErrorMessage } from '../utils/httpErrors';
-import { getStoredUser } from '../utils/session';
 import { authStyles, colors } from '../utils/styles';
 
 // === C2 asignar equipo: hoja que sale desde abajo encima del mapa, recibe la PC en los params ===
@@ -47,12 +46,9 @@ export default function AssignComputerScreen() {
     // === mientras isLoading esté en true el botón se bloquea y muestra el spinner ===
     setIsLoading(true);
     try {
-      // === el id del usuario sale de la sesión guardada en SecureStore ===
-      const user = await getStoredUser();
-      // === llamada a la API, horasUso ya es número porque sale del segmentado ===
+      // === llamada a la API sin userId, la API toma al alumno del JWT y horasUso ya es número ===
       await assignComputer({
         computerId: computer.id,
-        userId: user.id,
         materia: form.materia.trim(),
         horasUso: form.horasUso,
       });
