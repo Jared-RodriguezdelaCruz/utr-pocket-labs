@@ -17,7 +17,10 @@ La versión web, que además tiene el panel de administración (C4), está en el
 
 Requisitos:
 - Node.js LTS y npm (probado con Node 22).
-- Para compilar el APK: Android Studio (Android SDK) y JDK 17. Configura `ANDROID_HOME` (Windows: `%LOCALAPPDATA%\Android\Sdk`).
+- Para compilar el APK:
+  - Android Studio con el Android SDK. Configura `ANDROID_HOME` (Windows: `%LOCALAPPDATA%\Android\Sdk`).
+  - El JDK que trae Android Studio (`jbr`); el APK se compiló con su JDK 25.
+  - CMake 4.x, desde Android Studio → Settings → Languages & Frameworks → Android SDK → SDK Tools → Show Package Details → CMake. El CMake 3.22.1 que viene por defecto no soporta rutas largas en Windows.
 
 ## Instalación
 
@@ -98,6 +101,48 @@ Notas:
 - El `.env` se lee al compilar: revísalo antes de generar el APK.
 - El APK release se firma con la keystore de debug de la plantilla. Sirve para la evaluación, no para publicar en Play Store.
 - Si cambias `app.json` o agregas un módulo nativo, vuelve a ejecutar `npx expo prebuild --platform android --clean`.
+- `prebuild` cambia los scripts `android` e `ios` de `package.json` a `expo run:*`. No los subas: `git restore package.json`.
+
+### En Windows
+
+La parte nativa (CMake + ninja) falla si la ruta del proyecto es larga, como `C:\Users\<usuario>\Documents\...\utr-pocket-labs`. CMake mete la ruta completa dentro de la de cada archivo compilado y supera el límite de 260 caracteres de Windows. Lo que funciona es compilar una copia en una ruta corta, con CMake 4.x. Desde PowerShell:
+
+```powershell
+# 1. variables de la terminal (para dejarlas fijas: setx ANDROID_HOME "$env:LOCALAPPDATA\Android\Sdk")
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+
+# 2. revisar antes de compilar, desde el repo
+npx expo-doctor
+npx expo export --platform android
+
+# 3. copiar el proyecto a una ruta corta (incluye node_modules y .env)
+robocopy . C:\upl /E /MT:16 /XD .git android .expo
+
+# 4. generar android/ en la copia
+cd C:\upl
+npx expo prebuild --platform android --clean
+
+# 5. usar CMake 4.x (ajusta la versión a la que instalaste)
+Set-Content android\local.properties "cmake.dir=C\:\\Users\\<usuario>\\AppData\\Local\\Android\\Sdk\\cmake\\4.1.2" -Encoding ascii
+
+# 6. compilar (la primera vez tarda unos 8 minutos)
+cd android
+.\gradlew.bat assembleRelease
+```
+
+El APK queda en `C:\upl\android\app\build\outputs\apk\release\app-release.apk`. Para instalarlo en el teléfono (con depuración USB) o en el emulador:
+
+```powershell
+adb devices
+adb install -r C:\upl\android\app\build\outputs\apk\release\app-release.apk
+```
+
+Para comprobarlo: `alumno@equipo-c2.utr` entra al mapa y `admin@equipo-c2.utr` se rechaza.
+
+- En `robocopy`, `/XD` excluye la carpeta en todos los niveles. No agregues `dist` ni otros nombres comunes: también se excluirían dentro de `node_modules` y faltarían archivos de los paquetes.
+- Si cambias algo en `src/`, vuelve a copiar (paso 3) y repite el paso 6. Si cambias `app.json` o un módulo nativo, repite también los pasos 4 y 5.
+- `C:\upl` es solo para compilar: los cambios se hacen y se suben desde el repo.
 
 ## Cuentas de prueba
 
@@ -138,5 +183,13 @@ git push -u origin feature/<nombre>
 ## Solución de problemas
 
 **`npx expo ...` o `npm run ...` fallan en Windows con "Cannot find module ...\expo\bin\cli"**: la ruta del proyecto contiene `&` (por ejemplo `Web&Mobil`). Los scripts de npm pasan por `cmd.exe`, que toma `&` como separador de comandos. Mueve o renombra la carpeta a una ruta sin `&`. Mientras tanto puedes llamar la CLI directo: `node node_modules/expo/bin/cli start`.
+
+**`gradlew assembleRelease` falla con `ninja: error: manifest 'build.ninja' still dirty after 100 tries` o `Filename longer than 260 characters`**: la ruta del proyecto es muy larga. Compila desde una copia en ruta corta con CMake 4.x (ver "En Windows"). Borrar las carpetas `.cxx` de `node_modules` no lo arregla, porque se vuelven a generar con la misma ruta.
+
+**Falla con `ninja: error: mkdir(...safeareacontext...): No such file or directory`**, incluso en `C:\upl`: se está usando CMake 3.22.1, cuyo ninja (1.10.2) no admite rutas largas. Instala CMake 4.x y apúntalo con `cmake.dir` en `android\local.properties` (paso 5).
+
+**`subst` (una unidad virtual) no sirve como ruta corta**: Node resuelve la ruta real (`C:\Users\...`) y los módulos nativos se compilan otra vez en la ruta larga. Con el proyecto en la raíz de la unidad, además, el autolinking de Expo falla con `Couldn't find "package.json"`.
+
+**`npx expo prebuild` falla con `Cannot find module ...\node_modules\<paquete>\dist\...`**: la copia quedó incompleta. Vuelve a copiar `node_modules` sin exclusiones: `robocopy <repo>\node_modules C:\upl\node_modules /E`.
 
 **La primera petición tarda o marca "sin conexión"**: la API está en Render y se duerme si nadie la usa. La app espera hasta 30 s; si falla, usa "Reintentar".
